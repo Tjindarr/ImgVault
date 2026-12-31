@@ -332,12 +332,20 @@ def list_photos(
     date_from: str = Query(None, description="Filter from date (ISO format)"),
     date_to: str = Query(None, description="Filter to date (ISO format)"),
     type: str = Query(None, description="Filter by type: image or video"),
+    sort: str = Query(
+        "date",
+        pattern="^(date|name|size|duration|type|indexed)$",
+        description="Sort key: date, name, size, duration, type or indexed",
+    ),
+    order: str = Query(
+        "desc", pattern="^(asc|desc)$", description="Sort direction: asc or desc"
+    ),
     limit: int = Query(200, ge=1, le=50000),
     offset: int = Query(0, ge=0),
 ):
     photos, total = search_photos(
         query=q, folder=folder, date_from=date_from, date_to=date_to,
-        photo_type=type, limit=limit, offset=offset,
+        photo_type=type, limit=limit, offset=offset, sort=sort, order=order,
     )
 
     stale_paths = [

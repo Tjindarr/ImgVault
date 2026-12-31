@@ -1,4 +1,5 @@
 import { mockPhotos, mockFolderTree, type Photo, type Folder } from './mock-data';
+import { sortPhotos, type SortKey, type SortOrder } from './photo-sort';
 
 const API_BASE = '/api';
 
@@ -42,6 +43,8 @@ export async function fetchPhotos(params: {
   dateFrom?: string;
   dateTo?: string;
   type?: string;
+  sort?: SortKey;
+  order?: SortOrder;
   limit?: number;
   offset?: number;
 }): Promise<{ items: Photo[]; total: number }> {
@@ -72,6 +75,9 @@ export async function fetchPhotos(params: {
     if (params.type) {
       photos = photos.filter((p) => p.type === params.type);
     }
+    if (params.sort) {
+      photos = sortPhotos(photos, params.sort, params.order || 'desc');
+    }
 
     const total = photos.length;
     const offset = params.offset || 0;
@@ -85,6 +91,8 @@ export async function fetchPhotos(params: {
   if (params.dateFrom) searchParams.set('date_from', params.dateFrom);
   if (params.dateTo) searchParams.set('date_to', params.dateTo);
   if (params.type) searchParams.set('type', params.type);
+  if (params.sort) searchParams.set('sort', params.sort);
+  if (params.order) searchParams.set('order', params.order);
   if (params.limit) searchParams.set('limit', String(params.limit));
   if (params.offset) searchParams.set('offset', String(params.offset));
 

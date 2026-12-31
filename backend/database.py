@@ -231,6 +231,34 @@ def remove_photos_by_paths(paths: list[str]):
     return removed_info
 
 
+# Whitelisted sort keys -> SQL expressions. Never interpolate user input into ORDER BY.
+PHOTO_SORT_COLUMNS = {
+    "date": "date_taken",
+    "name": "filename COLLATE NOCASE",
+    "size": "file_size",
+    "duration": "duration",
+    "type": "type",
+    "indexed": "indexed_at",
+}
+
+
+def build_photo_order_by(sort: Optional[str] = "date", order: Optional[str] = "desc") -> str:
+    """Build a safe ORDER BY clause. Unknown sort keys fall back to date.
+
+    NULLs always sort last (so photos without a taken-date never crowd the top),
+    and `id` is the final tiebreaker so LIMIT/OFFSET paging stays stable.
+    """
+    key = sort if sort in PHOTO_SORT_COLUMNS else "date"
+    direction = "ASC" if (order or "").lower() == "asc" else "DESC"
+    col = PHOTO_SORT_COLUMNS[key]
+    clauses = [f"({col.split()[0]} IS NULL) ASC", f"{col} {direction}"]
+    if key == "type":
+        clauses.append("(date_taken IS NULL) ASC")
+        clauses.append(f"date_taken {direction}")
+    clauses.append(f"id {direction}")
+    return ", ".join(clauses)
+
+
 def search_photos(
     query: Optional[str] = None,
     folder: Optional[str] = None,
@@ -239,6 +267,8 @@ def search_photos(
     photo_type: Optional[str] = None,
     limit: int = 200,
     offset: int = 0,
+    sort: Optional[str] = "date",
+    order: Optional[str] = "desc",
 ) -> tuple[list[dict], int]:
     conn = get_db()
     conditions = []
@@ -274,8 +304,9 @@ def search_photos(
     total = count_row["cnt"]
 
     # Get page
+    order_by = build_photo_order_by(sort, order)
     rows = conn.execute(
-        f"SELECT * FROM photos WHERE {where} ORDER BY date_taken DESC LIMIT ? OFFSET ?",
+        f"SELECT * FROM photos WHERE {where} ORDER BY {order_by} LIMIT ? OFFSET ?",
         params + [limit, offset],
     ).fetchall()
 
