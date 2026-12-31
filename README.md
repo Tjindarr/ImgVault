@@ -24,6 +24,7 @@ A self-hosted photo and video management application designed for **Unraid** and
 - **Folder Browsing** — Navigate your library by folder structure
 - **Timeline Slider** — Filter photos by date range
 - **Search** — Full-text search across filenames, locations, cameras, and folders
+- **Sorting** — Sort the library grid by date, name, file size, duration or media type, ascending or descending. The choice is remembered per browser; month headers only appear while sorting by date
 - **Photo Viewer** — Pinch-to-zoom on mobile, scroll-wheel and double-click zoom on desktop, persistent thumbnail strip, swipe navigation
 - **Settings Hub** — Centralized view for theme, language, reindexing, stats, cleanup and trash
 - **Trash / Recycle Bin** — Soft-delete with auto-purge after 30 days
@@ -171,30 +172,53 @@ All configuration is done via environment variables:
 
 ## 📡 API Reference
 
-All endpoints are prefixed with `/api/`.
+All endpoints are prefixed with `/api/`. The routes below match `backend/main.py`
+(they are the source of truth — if this table and the code disagree, the code wins).
 
 ### Health & Status
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/health` | Health check |
-| `GET` | `/api/index/status` | Current indexing status and progress |
+| `GET` | `/api/health` | Health check (`{"status":"ok","photos_dir":...}`) |
+| `GET` | `/api/index-status` | Current indexing status and progress |
 
 ### Indexing
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/index/run` | Trigger a full reindex (re-hashes and re-reads metadata for all files) |
-| `POST` | `/api/index/run?quick=true` | Quick scan — only indexes new files, skips hashing existing ones |
+| `POST` | `/api/reindex` | Trigger a full reindex (re-hashes and re-reads metadata for all files) |
+| `POST` | `/api/reindex?quick=true` | Quick scan — only indexes files not yet in the database |
+| `POST` | `/api/reindex?full=false` | Incremental scan — re-checks changed files only |
+
+Returns `409` if indexing is already running.
 
 ### Photos
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/photos` | Search/browse photos (paginated) |
-| `GET` | `/api/photos/{id}` | Get single photo metadata |
-| `GET` | `/api/photos/{id}/file` | Serve original photo file |
-| `GET` | `/api/thumbnails/{path}` | Serve thumbnail image |
+| `GET` | `/api/photos` | Search / browse photos (paginated, sortable) |
+| `GET` | `/api/photos/{photo_id}` | Get single photo metadata |
+| `GET` | `/api/media/{photo_id}` | Serve the original file (images, videos with range support, transcoded on the fly if needed) |
+| `GET` | `/api/thumbnails/{photo_id}` | Serve a WebP thumbnail |
+| `POST` | `/api/photos/delete` | Move photos to trash — body `{"ids": ["...", "..."]}` |
+
+`GET /api/photos` query parameters:
+
+| Parameter | Values | Default | Meaning |
+|-----------|--------|---------|---------|
+| `q` | text | — | Filename / location / camera / folder substring |
+| `folder` | path prefix | — | Restrict to a folder (prefix match) |
+| `date_from`, `date_to` | ISO date | — | Filter on `date_taken` |
+| `type` | `image` \| `video` | — | Media type filter |
+| `sort` | `date`, `name`, `size`, `duration`, `type`, `indexed` | `date` | Sort key (anything else → `422`) |
+| `order` | `asc` \| `desc` | `desc` | Sort direction |
+| `limit` | 1–50000 | `200` | Page size |
+| `offset` | ≥ 0 | `0` | Page offset |
+
+Sorting notes: rows with no value for the sort key (for example photos without a
+taken-date, or images when sorting by duration) always come last, and `id` is the
+final tiebreaker so paging stays stable. Sorting by `type` groups images before
+videos and orders each group by date.
 
 ### Folders
 
@@ -212,25 +236,46 @@ All endpoints are prefixed with `/api/`.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/map-clusters` | Server-side clustered map data |
+| `GET` | `/api/map-photos` | Flat list of geotagged photos (`q`, `folder`, `limit`) |
+| `GET` | `/api/map-clusters` | Server-side clustered map data (`q`, `folder`, `country`, `city`) |
 | `GET` | `/api/map-countries` | List of countries with photo counts |
-| `GET` | `/api/map-cities` | List of cities with photo counts |
+| `GET` | `/api/map-cities` | List of cities with photo counts (`country` optional) |
 
-### Cleanup
+### Cleanup & duplicates
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/cleanup` | Get duplicate and similar photo groups |
-| `GET` | `/api/duplicates` | Get exact duplicate file groups |
+| `GET` | `/api/cleanup` | Duplicate and similar photo groups plus short/oversized videos |
+| `GET` | `/api/duplicates` | Exact duplicate file groups (by `file_hash`) |
 
 ### Trash
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/api/trash` | Move photos to trash |
 | `GET` | `/api/trash` | List trashed items |
-| `POST` | `/api/trash/restore` | Restore items from trash |
-| `DELETE` | `/api/trash/purge` | Permanently delete expired trash |
+| `GET` | `/api/trash/thumbnails/{item_id}` | Thumbnail for a trashed item |
+| `POST` | `/api/trash/restore` | Restore items from trash — body `{"ids": [...]}` |
+| `POST` | `/api/trash/empty` | Permanently delete from trash — body `{"ids": [...]}` or `{}` / `{"ids": null}` for all |
+
+### Albums
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/albums` | List albums with photo counts and cover |
+| `POST` | `/api/albums` | Create album — body `{"name": "...", "description": "..."}` |
+| `PUT` | `/api/albums/{album_id}` | Update name/description/cover |
+| `DELETE` | `/api/albums/{album_id}` | Delete album (photos stay on disk) |
+| `GET` | `/api/albums/{album_id}/photos` | Album photos (`limit`, `offset`) |
+| `POST` | `/api/albums/{album_id}/photos` | Add photos — body `{"photo_ids": [...]}` |
+| `POST` | `/api/albums/{album_id}/photos/remove` | Remove photos — body `{"photo_ids": [...]}` |
+
+### Recent & settings
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/recent` | Recently added photos (`limit` 1–5000, default 200) |
+| `GET` | `/api/settings` | Read stored settings |
+| `PUT` | `/api/settings/{key}` | Set a setting value |
 
 ---
 
@@ -286,7 +331,7 @@ All endpoints are prefixed with `/api/`.
 ### Frontend
 
 ```bash
-npm install
+npm install --legacy-peer-deps   # the lockfile has a peer conflict (react-leaflet-cluster); the Dockerfile does the same
 npm run dev
 ```
 
@@ -306,9 +351,11 @@ python -m uvicorn main:app --host 0.0.0.0 --port 3001 --reload
 ### Running Tests
 
 ```bash
-npm run test          # Unit tests (Vitest)
-npx playwright test   # E2E tests (Playwright)
+npm run test                            # Frontend unit tests (Vitest)
+cd backend && python3 -m unittest       # Backend unit tests (stdlib unittest; runs against a temp DB)
 ```
+
+Playwright is configured (`playwright.config.ts`) but no E2E specs exist yet.
 
 ---
 
