@@ -14,6 +14,8 @@ interface PhotoGridProps {
   deleteMode?: boolean;
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string) => void;
+  /** Group thumbnails under month headers. Only meaningful when sorted by date. */
+  groupByDate?: boolean;
 }
 
 // A row is either a date header or a row of photo thumbnails
@@ -33,11 +35,19 @@ function groupByDate(photos: Photo[]): Map<string, Photo[]> {
   return groups;
 }
 
-function buildRows(photos: Photo[], cols: number): GridRow[] {
+export function buildRows(photos: Photo[], cols: number, group: boolean): GridRow[] {
   if (cols <= 0) return [];
-  const grouped = groupByDate(photos);
   const rows: GridRow[] = [];
 
+  if (!group) {
+    // Non-date sort: flat rows, otherwise item order is split by month headers.
+    for (let i = 0; i < photos.length; i += cols) {
+      rows.push({ type: 'photos', photos: photos.slice(i, i + cols) });
+    }
+    return rows;
+  }
+
+  const grouped = groupByDate(photos);
   for (const [label, groupPhotos] of grouped) {
     rows.push({ type: 'header', label, count: groupPhotos.length });
     for (let i = 0; i < groupPhotos.length; i += cols) {
@@ -141,7 +151,7 @@ function PhotoThumbnail({ photo, onSelect, deleteMode, selected, onToggleSelect 
   );
 }
 
-export default function PhotoGrid({ photos, onSelect, hasMore, loadingMore, onLoadMore, deleteMode, selectedIds, onToggleSelect }: PhotoGridProps) {
+export default function PhotoGrid({ photos, onSelect, hasMore, loadingMore, onLoadMore, deleteMode, selectedIds, onToggleSelect, groupByDate: groupByDateProp = true }: PhotoGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(4);
   
@@ -162,7 +172,7 @@ export default function PhotoGrid({ photos, onSelect, hasMore, loadingMore, onLo
     return () => ro.disconnect();
   }, [updateCols]);
 
-  const rows = useMemo(() => buildRows(photos, cols), [photos, cols]);
+  const rows = useMemo(() => buildRows(photos, cols, groupByDateProp), [photos, cols, groupByDateProp]);
 
   const HEADER_HEIGHT = 40;
   const GAP = 4;

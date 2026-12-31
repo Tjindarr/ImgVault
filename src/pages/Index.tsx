@@ -4,6 +4,7 @@ import AppHeader, { type ViewMode } from '@/components/AppHeader';
 import BottomNav from '@/components/BottomNav';
 import FolderSidebar from '@/components/FolderSidebar';
 import SearchBar from '@/components/SearchBar';
+import SortMenu from '@/components/SortMenu';
 import PhotoGrid from '@/components/PhotoGrid';
 import PhotoMap from '@/components/PhotoMap';
 import StatsDashboard from '@/components/StatsDashboard';
@@ -16,6 +17,7 @@ import SettingsView from '@/components/SettingsView';
 import PhotoViewer from '@/components/PhotoViewer';
 import { type Photo, type Folder } from '@/lib/mock-data';
 import { fetchPhotos, fetchFolders, fetchMapPhotos, fetchStats, deletePhotos, isApiAvailable } from '@/lib/api-client';
+import { DEFAULT_SORT, SORT_STORAGE_KEY, parseSortValue, SORT_OPTIONS } from '@/lib/photo-sort';
 import { toast } from 'sonner';
 
 const PAGE_SIZE = 500;
@@ -33,6 +35,10 @@ export default function Index() {
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
+  const [sortValue, setSortValue] = useState<string>(() => {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(SORT_STORAGE_KEY) : null;
+    return SORT_OPTIONS.some((o) => o.value === saved) ? saved! : DEFAULT_SORT;
+  });
   const [selectedPhoto, setSelectedPhoto] = useState<Photo | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
@@ -57,12 +63,29 @@ export default function Index() {
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [searchQuery]);
 
+  // Persist the chosen sort order across visits
+  useEffect(() => {
+    try {
+      localStorage.setItem(SORT_STORAGE_KEY, sortValue);
+    } catch {
+      /* private mode / storage full — ignore */
+    }
+  }, [sortValue]);
+
   // Build API params from current filters
-  const apiParams = useMemo(() => ({
-    folder: selectedFolder || undefined,
-    query: debouncedQuery || undefined,
-    type: typeFilter || undefined,
-  }), [selectedFolder, debouncedQuery, typeFilter]);
+  const apiParams = useMemo(() => {
+    const { sort, order } = parseSortValue(sortValue);
+    return {
+      folder: selectedFolder || undefined,
+      query: debouncedQuery || undefined,
+      type: typeFilter || undefined,
+      sort,
+      order,
+    };
+  }, [selectedFolder, debouncedQuery, typeFilter, sortValue]);
+
+  // Month headers only make sense while sorted by date
+  const sortKey = useMemo(() => parseSortValue(sortValue).sort, [sortValue]);
 
   // Load first page when filters change
   const loadPhotos = useCallback(async () => {
@@ -201,12 +224,15 @@ export default function Index() {
         />
         <main className="flex-1 flex flex-col min-w-0 overflow-hidden lg:pb-0">
           {(viewMode === 'grid' || viewMode === 'map') && (
-            <div className="px-3 sm:px-5 pt-3 sm:pt-4 pb-2">
-              <SearchBar
-                value={searchQuery}
-                onChange={setSearchQuery}
-                resultCount={totalCount}
-              />
+            <div className="px-3 sm:px-5 pt-3 sm:pt-4 pb-2 flex items-center gap-2">
+              <div className="flex-1 min-w-0">
+                <SearchBar
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  resultCount={totalCount}
+                />
+              </div>
+              {viewMode === 'grid' && <SortMenu value={sortValue} onChange={setSortValue} />}
             </div>
           )}
           <div className={cn(
@@ -224,6 +250,7 @@ export default function Index() {
             ) : viewMode === 'grid' ? (
               <PhotoGrid
                 photos={photos}
+                groupByDate={sortKey === 'date'}
                 onSelect={deleteMode ? undefined : setSelectedPhoto}
                 hasMore={photos.length < totalCount}
                 loadingMore={loadingMore}
